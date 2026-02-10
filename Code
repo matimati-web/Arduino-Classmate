@@ -1,0 +1,292 @@
+#include <Servo.h>
+#include <SoftwareSerial.h>
+#include <DFRobotDFPlayerMini.h>
+
+// -------------------- PIN DEFINITIONS --------------------
+const int greenLedPin = 13;
+const int redLedPin   = 12;
+const int blueLedPin  = 11;
+
+const int servo1Pin = 9;
+const int servo2Pin = 10;
+
+const int micPin = A0;
+
+const int dfTxPin = 6;   // Arduino TX -> DFPlayer RX
+const int dfRxPin = 5;   // Arduino RX -> DFPlayer TX
+
+// -------------------- OBJECTS --------------------
+Servo servo1;
+Servo servo2;
+
+SoftwareSerial dfSerial(dfRxPin, dfTxPin);
+DFRobotDFPlayerMini dfplayer;
+
+// -------------------- STATES --------------------
+enum State {
+  CALM_GREEN,
+  ANGRY_RED,
+  MEDITATION,
+  DANCE_PARTY,
+  TIMER
+};
+
+State currentState = CALM_GREEN;
+bool stateEntryFlag = true;
+
+// -------------------- AUDIO --------------------
+int currentTrack = -1;
+
+//void playTrack(int track) {
+ // dfplayer.stop();
+  //delay(150);                 // DFPlayer stability delay
+  //dfplayer.volume(30);
+  //dfplayer.playMp3Folder(track);
+  //currentTrack = track;
+//}
+
+
+void playTrack(int track) {
+  dfplayer.stop();
+  delay(200); // Increased delay for DFPlayer stability
+  dfplayer.volume(30);
+  delay(50);
+  dfplayer.playMp3Folder(track);
+  currentTrack = track;
+  delay(100); // Give the player a moment to start the file
+}
+
+void stopTrack() {
+  dfplayer.stop();
+  currentTrack = -1;
+}
+
+// -------------------- TIMING --------------------
+unsigned long stateStartTime = 0;
+const unsigned long MIN_ANGRY_TIME = 6000;
+
+// TIMER
+unsigned long timerStartTime = 0;
+unsigned long timerDuration = 0;
+bool timerFinished = false;
+unsigned long blueLedBlinkTimer = 0;
+bool blueLedState = LOW;
+
+// -------------------- DANCE LED --------------------
+unsigned long danceLedTimer = 0;
+int currentDanceLed = greenLedPin;
+
+// -------------------- MIC --------------------
+const int NOISE_THRESHOLD = 450;
+
+int volume = 0;
+
+// ========================================================
+// SETUP
+// ========================================================
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(greenLedPin, OUTPUT);
+  pinMode(redLedPin, OUTPUT);
+  pinMode(blueLedPin, OUTPUT);
+
+  servo1.attach(servo1Pin);
+  servo2.attach(servo2Pin);
+
+  servo1.write(0);
+  servo2.write(60);
+  delay(300);  
+
+  dfSerial.begin(9600);
+  if (!dfplayer.begin(dfSerial)) {
+    while (true); // fatal error
+  }
+
+  currentState = CALM_GREEN;
+  stateEntryFlag = true;
+}
+
+// ========================================================
+// LOOP
+// ========================================================
+void loop() {
+  checkSerialInput();
+
+  switch (currentState) {
+    case CALM_GREEN:  handleCalmGreenState();  break;
+    case ANGRY_RED:   handleAngryRedState();   break;
+    case MEDITATION:  handleMeditationState(); break;
+    case DANCE_PARTY: handleDancePartyState(); break;
+    case TIMER:       handleTimerState();      break;
+  }
+}
+
+// ========================================================
+// STATES
+// ========================================================
+
+void handleCalmGreenState() {
+  volume = analogRead(micPin);
+  delay (1000);
+  if (stateEntryFlag) {
+    stopTrack();
+    stateEntryFlag = false;
+  }
+
+  digitalWrite(greenLedPin, HIGH);
+  digitalWrite(redLedPin, LOW);
+  digitalWrite(blueLedPin, LOW);
+
+  servo1.write(30 + sin(millis() / 500.0) * 30);
+  servo2.write(30 - sin(millis() / 500.0) * 30);
+
+  Serial.print ("VOLUME||");
+  Serial.println (volume);
+
+  if (analogRead(micPin) > NOISE_THRESHOLD) {
+    currentState = ANGRY_RED;
+    stateEntryFlag = true;
+    stateStartTime = millis();
+  }
+}
+
+void handleAngryRedState() {
+  if (stateEntryFlag) {
+    playTrack(6);               // ALWAYS restart
+    stateEntryFlag = false;
+  }
+
+  digitalWrite(greenLedPin, LOW);
+  digitalWrite(redLedPin, HIGH);
+  digitalWrite(blueLedPin, LOW);
+
+  servo1.write(45 + sin(millis() / 200.0) * 45);
+  servo2.write(45 - sin(millis() / 200.0) * 45);
+
+  if (analogRead(micPin) < NOISE_THRESHOLD &&
+      millis() - stateStartTime >= MIN_ANGRY_TIME) {
+    currentState = CALM_GREEN;
+    stateEntryFlag = true;
+  }
+}
+
+void handleMeditationState() {
+  if (stateEntryFlag) {
+    playTrack(4);
+    stateEntryFlag = false;
+  }
+
+  digitalWrite(greenLedPin, LOW);
+  digitalWrite(redLedPin, LOW);
+  digitalWrite(blueLedPin, HIGH);
+
+  servo1.write(90);
+  servo2.write(90);
+}
+
+void handleDancePartyState() {
+  if (stateEntryFlag) {
+    stateEntryFlag = false;
+  }
+
+  servo1.write(30 + sin(millis() / 100.0) * 30);
+  servo2.write(30 + cos(millis() / 100.0) * 30);
+
+  if (millis() - danceLedTimer > 500) {
+    danceLedTimer = millis();
+
+    digitalWrite(greenLedPin, LOW);
+    digitalWrite(redLedPin, LOW);
+    digitalWrite(blueLedPin, LOW);
+
+    if (currentDanceLed == greenLedPin) currentDanceLed = redLedPin;
+    else if (currentDanceLed == redLedPin) currentDanceLed = blueLedPin;
+    else currentDanceLed = greenLedPin;
+
+    digitalWrite(currentDanceLed, HIGH);
+  }
+}
+
+void handleTimerState() {
+  if (stateEntryFlag) {
+    //stopTrack();
+    timerFinished = false;
+    timerStartTime = millis();
+    stateEntryFlag = false;
+
+    digitalWrite(greenLedPin, LOW);
+    digitalWrite(redLedPin, LOW);
+    digitalWrite(blueLedPin, HIGH);
+
+    servo1.write(30 + sin(millis() / 200.0) * 30);
+    servo2.write(30 + cos(millis() / 200.0) * 30);
+  }
+
+  if (!timerFinished) {
+    if (millis() - timerStartTime >= timerDuration) {
+      playTrack(5);
+      timerFinished = true;
+    }
+  } else {
+    if (millis() - blueLedBlinkTimer > 250) {
+      blueLedBlinkTimer = millis();
+      blueLedState = !blueLedState;
+      digitalWrite(blueLedPin, blueLedState);
+    }
+  }
+}
+
+// ========================================================
+// SERIAL INPUT
+// ========================================================
+void checkSerialInput() {
+  if (!Serial.available()) return;
+
+  char cmd = Serial.read();
+
+  switch (cmd) {
+
+    case 'j':
+      playTrack(1);
+      currentState = DANCE_PARTY;
+      stateEntryFlag = true;
+      break;
+
+    case 'k':
+      playTrack(2);
+      currentState = DANCE_PARTY;
+      stateEntryFlag = true;
+      break;
+
+    case 'l':
+      playTrack(3);
+      currentState = DANCE_PARTY;
+      stateEntryFlag = true;
+      break;
+
+    case 'm':
+      currentState = MEDITATION;
+      stateEntryFlag = true;
+      break;
+
+    case 't':
+      // Expect "||" next
+      if (Serial.read() == '|' && Serial.read() == '|') {
+        timerDuration = Serial.parseInt();
+        }
+      currentState = TIMER;
+      stateEntryFlag = true;
+      break;
+
+    case 'f':
+    currentState = TIMER;
+    stateEntryFlag = true;
+    break;
+
+    case 'c':
+      currentState = CALM_GREEN;
+      stateEntryFlag = true;
+      break;
+  }
+}
